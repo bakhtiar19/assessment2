@@ -14,6 +14,17 @@ Proyek ini dibangun bertahap (*step-by-step*) mengikuti arsitektur wajib:
 
 ## Cara Melanjutkan di Perangkat Lain
 
+### Cara Cepat (1 Perintah Otomatis untuk Fase 1–3)
+1. Install & nyalakan **Docker Desktop**.
+2. Letakkan 6 file CSV dataset asli di **folder induk** di luar `submission/` (misal `SSB/*.csv` sementara repo ini di `SSB/submission/`).
+3. Jalankan script otomatis dari dalam folder `submission/`:
+   ```powershell
+   .\scripts\run_fase1_to_3.ps1
+   ```
+   Script ini otomatis membuat `.env` dari `.env.example`, menyalakan `ssb_postgres`, menjalankan DDL + initial load, mengaktifkan CDC `pg_duckpipe`, membangun image `dbt`, dan menjalankan `dbt run` + `dbt test`.
+
+### Cara Manual (Langkah demi Langkah)
+
 ### 1. Prasyarat
 - Docker Desktop (dengan WSL2 backend pada Windows).
 - Letakkan 6 file CSV dataset asli di **folder induk** di luar `submission/` (misal `SSB/*.csv` sementara repo ini berada di `SSB/submission/`), karena `docker-compose.yml` me-mount `../..:/data_csv:ro`.
