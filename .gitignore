@@ -1,0 +1,21 @@
+# Secrets & local environment
+.env
+*.env
+!.env.example
+
+# Raw dataset CSVs (brief: dataset asli tidak disertakan kembali kecuali diminta)
+*.csv
+
+# Local data & runtime artifacts
+docker/volumes/
+*.duckdb
+*.duckdb.wal
+*.parquet
+
+# dbt & Python
+pipeline/dbt/target/
+pipeline/dbt/dbt_packages/
+pipeline/dbt/logs/
+__pycache__/
+*.pyc
+.venv/

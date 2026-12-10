@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: "Calendar date dimension for 2026."
+    columns:
+      - name: date_key
+        tests: [unique, not_null]
+      - name: full_date
+        tests: [unique, not_null]
+
+  - name: dim_outlet
+    description: "Outlet dimension including unknown (-1) fallback member."
+    columns:
+      - name: outlet_key
+        tests: [unique, not_null]
+
+  - name: dim_menu
+    description: "Menu dimension with unit COGS computed from recipe & ingredient costs, plus unknown (999) member."
+    columns:
+      - name: menu_key
+        tests: [unique, not_null]
+
+  - name: fct_sales
+    description: "Sales fact table at order line item grain (sales_id), with explicit data quality flags."
+    columns:
+      - name: sales_id
+        tests: [unique, not_null]
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: outlet_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_outlet')
+              field: outlet_key
+      - name: menu_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_menu')
+              field: menu_key

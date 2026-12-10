@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: bronze
+    database: ssb_lake
+    schema: bronze
+    description: "Raw source-aligned DuckLake tables populated in near real-time by pg_duckpipe CDC from PostgreSQL oltp schema."
+    tables:
+      - name: mst_outlet
+        description: "Outlet master synced from oltp.mst_outlet"
+      - name: mst_menu
+        description: "Menu master synced from oltp.mst_menu"
+      - name: mst_ingredient
+        description: "Ingredient master synced from oltp.mst_ingredient"
+      - name: menu_recipe
+        description: "Menu bill of materials synced from oltp.menu_recipe"
+      - name: menu_price_history
+        description: "Historical menu selling prices synced from oltp.menu_price_history"
+      - name: trx_sales
+        description: "Sales transaction line items synced from oltp.trx_sales"

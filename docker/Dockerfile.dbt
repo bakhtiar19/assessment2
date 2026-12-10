@@ -1,0 +1,18 @@
+FROM python:3.11-slim
+
+WORKDIR /workspace
+
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    "dbt-core>=1.9.0,<1.10.0" \
+    "dbt-duckdb>=1.9.3,<1.10.0" \
+    "duckdb==1.5.1" \
+    "clickhouse-connect>=0.8.15" \
+    "psycopg2-binary>=2.9.10"
+
+# Pre-install DuckDB extensions into image so runtime is instant
+RUN python -c "import duckdb; con = duckdb.connect(); con.execute('INSTALL postgres; INSTALL ducklake;')"
+
+ENTRYPOINT ["dbt"]

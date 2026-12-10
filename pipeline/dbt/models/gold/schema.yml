@@ -1,0 +1,14 @@
+version: 2
+
+models:
+  - name: obt_sales_analytics
+    description: "Gold One Big Table at valid transaction line-item grain (sales_id), pre-joined with date, outlet, and menu dimensions for BI serving."
+    columns:
+      - name: sales_id
+        tests: [unique, not_null]
+      - name: revenue
+        tests: [not_null]
+      - name: cogs
+        tests: [not_null]
+      - name: gross_profit
+        tests: [not_null]
