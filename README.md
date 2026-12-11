@@ -7,8 +7,8 @@ Proyek ini dibangun bertahap (*step-by-step*) mengikuti arsitektur wajib:
 - [x] **Fase 1**: Setup Docker (`pgducklake/pgduckpipe:18-main`), DDL schema `staging` & `oltp`, serta initial load idempotent 6 file CSV.
 - [x] **Fase 2**: CDC real-time `pg_duckpipe` dari `oltp.*` ke DuckLake `bronze.*` (teruji `INSERT`, `UPDATE`, `DELETE`).
 - [x] **Fase 3**: Transformasi **dbt-duckdb** (`DuckDB 1.5.1` + `ducklake`) dari `bronze.*` ke **Silver Star Schema** (`dim_date`, `dim_outlet`, `dim_menu`, `fct_sales`) dan **Gold OBT** (`obt_sales_analytics`), lolos 21/21 data test.
-- [ ] **Fase 4**: ClickHouse serving layer & Apache Superset dashboard.
-- [ ] **Fase 5**: End-to-end reconciliation & finalisasi dokumentasi / arsitektur diagram.
+- [x] **Fase 4**: ClickHouse serving layer (`ssb_serving.obt_sales_analytics`) & Apache Superset container (`clickhouse-connect` terpasang, koneksi otomatis terdaftar).
+- [ ] **Fase 5**: End-to-end reconciliation, dashboard final, & dokumentasi arsitektur.
 
 ---
 
