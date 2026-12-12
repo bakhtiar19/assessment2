@@ -78,10 +78,11 @@ docker exec ssb_superset superset fab create-admin --username admin --firstname 
 docker exec ssb_superset superset init
 docker exec ssb_superset superset set_database_uri -d "ClickHouse SSB Serving" -u "clickhousedb+connect://default:<CLICKHOUSE_PASSWORD>@clickhouse:8123/ssb_serving"
 ```
-Lalu buat dataset, 4 chart wajib, dan dashboard `SSB Sales Analytics` secara otomatis:
+Lalu buat dataset, 4 chart wajib, dan dashboard `SSB Sales Analytics` secara otomatis (dijalankan di dalam container `ssb_superset` tanpa perlu Python di host):
 ```powershell
-python .\scripts\setup_superset_dashboard.py
+Get-Content scripts/setup_superset_dashboard.py -Raw | docker exec -i -e SUPERSET_ADMIN_USER=admin -e SUPERSET_ADMIN_PASSWORD=<SUPERSET_ADMIN_PASSWORD> ssb_superset python -
 ```
+Atau impor langsung dari [config/superset_dashboard_export.zip](config/superset_dashboard_export.zip) melalui UI Superset.  
 Akses Superset di **http://localhost:8088**.
 
 ---
