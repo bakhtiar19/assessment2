@@ -140,14 +140,14 @@ def main() -> None:
     position = {
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
-        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": ["ROW-1", "ROW-2", "ROW-3"]},
-        "ROW-1": {"type": "ROW", "id": "ROW-1", "children": ["CHART-KPI"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
-        "ROW-2": {"type": "ROW", "id": "ROW-2", "children": ["CHART-OUTLET", "CHART-MENU"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
-        "ROW-3": {"type": "ROW", "id": "ROW-3", "children": ["CHART-TREND"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
-        "CHART-KPI": {"type": "CHART", "id": "CHART-KPI", "meta": {"chartId": c_kpi, "width": 12, "height": 25}},
-        "CHART-OUTLET": {"type": "CHART", "id": "CHART-OUTLET", "meta": {"chartId": c_outlet, "width": 6, "height": 50}},
-        "CHART-MENU": {"type": "CHART", "id": "CHART-MENU", "meta": {"chartId": c_menu, "width": 6, "height": 50}},
-        "CHART-TREND": {"type": "CHART", "id": "CHART-TREND", "meta": {"chartId": c_trend, "width": 12, "height": 50}},
+        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": ["ROW-1", "ROW-2", "ROW-3"], "parents": ["ROOT_ID"]},
+        "ROW-1": {"type": "ROW", "id": "ROW-1", "children": ["CHART-KPI"], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
+        "ROW-2": {"type": "ROW", "id": "ROW-2", "children": ["CHART-OUTLET", "CHART-MENU"], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
+        "ROW-3": {"type": "ROW", "id": "ROW-3", "children": ["CHART-TREND"], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
+        "CHART-KPI": {"type": "CHART", "id": "CHART-KPI", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-1"], "meta": {"chartId": c_kpi, "sliceName": "KPI Summary (Revenue, COGS, Gross Profit, Margin %)", "width": 12, "height": 25}},
+        "CHART-OUTLET": {"type": "CHART", "id": "CHART-OUTLET", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-2"], "meta": {"chartId": c_outlet, "sliceName": "Performa Outlet (Revenue & Gross Profit)", "width": 6, "height": 50}},
+        "CHART-MENU": {"type": "CHART", "id": "CHART-MENU", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-2"], "meta": {"chartId": c_menu, "sliceName": "Performa Menu (Top 10 Revenue)", "width": 6, "height": 50}},
+        "CHART-TREND": {"type": "CHART", "id": "CHART-TREND", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-3"], "meta": {"chartId": c_trend, "sliceName": "Tren Penjualan Harian (Revenue & Gross Profit)", "width": 12, "height": 50}},
     }
 
     if not dash:
@@ -164,6 +164,14 @@ def main() -> None:
         dash_id = dash_resp.json()["id"]
     else:
         dash_id = dash["id"]
+        session.put(
+            f"{base_url}/api/v1/dashboard/{dash_id}",
+            json={"position_json": json.dumps(position), "published": True},
+            timeout=15,
+        ).raise_for_status()
+
+    for cid in (c_kpi, c_outlet, c_menu, c_trend):
+        session.put(f"{base_url}/api/v1/chart/{cid}", json={"dashboards": [dash_id]}, timeout=15).raise_for_status()
 
     print(f"Dashboard ready: {base_url}/superset/dashboard/{dash_id}/ (charts: {c_kpi}, {c_outlet}, {c_menu}, {c_trend})")
 
