@@ -47,14 +47,13 @@ def main() -> None:
     print(f"Using Superset dataset id={ds_id} (ssb_serving.obt_sales_analytics)")
 
     # 4. Create 4 charts covering Task 6 requirements
+    existing_charts_resp = session.get(f"{base_url}/api/v1/chart/", timeout=15)
+    existing_charts_resp.raise_for_status()
+    existing_charts = {c["slice_name"]: c["id"] for c in existing_charts_resp.json().get("result", [])}
+
     def create_chart(slice_name: str, viz_type: str, params: dict) -> int:
-        existing = session.get(
-            f"{base_url}/api/v1/chart/",
-            params={"q": json.dumps({"filters": [{"col": "slice_name", "opr": "eq", "value": slice_name}]})},
-            timeout=15,
-        ).json()["result"]
-        if existing:
-            return existing[0]["id"]
+        if slice_name in existing_charts:
+            return existing_charts[slice_name]
         params["datasource"] = f"{ds_id}__table"
         params["viz_type"] = viz_type
         resp = session.post(
@@ -68,7 +67,8 @@ def main() -> None:
             },
             timeout=15,
         )
-        resp.raise_for_status()
+        if not resp.ok:
+            raise RuntimeError(f"Chart '{slice_name}' failed ({resp.status_code}): {resp.text}")
         return resp.json()["id"]
 
     c_kpi = create_chart(
