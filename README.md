@@ -37,7 +37,8 @@ submission/
 │   ├── sync_gold_to_clickhouse.py
 │   └── dbt/
 ├── screenshots/
-│   └── README.md
+│   ├── README.md
+│   └── superset_dashboard.png
 ├── scripts/
 │   ├── run_pipeline.ps1
 │   ├── setup_superset_dashboard.py
@@ -110,6 +111,8 @@ docker exec ssb_superset superset set_database_uri -d "ClickHouse SSB Serving" -
 Get-Content scripts/setup_superset_dashboard.py -Raw | docker exec -i -e SUPERSET_ADMIN_USER=<SUPERSET_ADMIN_USER> -e SUPERSET_ADMIN_PASSWORD=<SUPERSET_ADMIN_PASSWORD> ssb_superset python -
 ```
 Buka dashboard di **http://localhost:8088/superset/dashboard/1/** (atau impor bundle [config/superset_dashboard_export.zip](config/superset_dashboard_export.zip) dari UI Superset).
+
+![SSB Sales Analytics Dashboard](screenshots/superset_dashboard.png)
 
 ---
 
