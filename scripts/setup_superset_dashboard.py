@@ -1,0 +1,172 @@
+"""Provision ClickHouse dataset, 4 required charts, and dashboard in Apache Superset via REST API."""
+import json
+import os
+import requests
+
+
+def main() -> None:
+    base_url = f"http://localhost:{os.environ.get('SUPERSET_PORT', '8088')}"
+    username = os.environ.get("SUPERSET_ADMIN_USER", "admin")
+    password = os.environ["SUPERSET_ADMIN_PASSWORD"]
+
+    session = requests.Session()
+    # 1. Login to get JWT access token + CSRF token
+    login_resp = session.post(
+        f"{base_url}/api/v1/security/login",
+        json={"username": username, "password": password, "provider": "db", "refresh": True},
+        timeout=15,
+    )
+    login_resp.raise_for_status()
+    access_token = login_resp.json()["access_token"]
+    session.headers.update({"Authorization": f"Bearer {access_token}"})
+
+    csrf_resp = session.get(f"{base_url}/api/v1/security/csrf_token/", timeout=15)
+    csrf_resp.raise_for_status()
+    session.headers.update({"X-CSRFToken": csrf_resp.json()["result"], "Referer": base_url})
+
+    # 2. Find ClickHouse database id
+    dbs = session.get(f"{base_url}/api/v1/database/", timeout=15).json()["result"]
+    ch_db = next((d for d in dbs if "clickhouse" in d["database_name"].lower()), None)
+    if not ch_db:
+        raise RuntimeError("ClickHouse database connection not found in Superset.")
+    db_id = ch_db["id"]
+
+    # 3. Create or reuse dataset ssb_serving.obt_sales_analytics
+    datasets = session.get(f"{base_url}/api/v1/dataset/", timeout=15).json()["result"]
+    ds = next((d for d in datasets if d["table_name"] == "obt_sales_analytics"), None)
+    if not ds:
+        ds_resp = session.post(
+            f"{base_url}/api/v1/dataset/",
+            json={"database": db_id, "schema": "ssb_serving", "table_name": "obt_sales_analytics"},
+            timeout=15,
+        )
+        ds_resp.raise_for_status()
+        ds_id = ds_resp.json()["id"]
+    else:
+        ds_id = ds["id"]
+    print(f"Using Superset dataset id={ds_id} (ssb_serving.obt_sales_analytics)")
+
+    # 4. Create 4 charts covering Task 6 requirements
+    def create_chart(slice_name: str, viz_type: str, params: dict) -> int:
+        existing = session.get(
+            f"{base_url}/api/v1/chart/",
+            params={"q": json.dumps({"filters": [{"col": "slice_name", "opr": "eq", "value": slice_name}]})},
+            timeout=15,
+        ).json()["result"]
+        if existing:
+            return existing[0]["id"]
+        params["datasource"] = f"{ds_id}__table"
+        params["viz_type"] = viz_type
+        resp = session.post(
+            f"{base_url}/api/v1/chart/",
+            json={
+                "slice_name": slice_name,
+                "viz_type": viz_type,
+                "datasource_id": ds_id,
+                "datasource_type": "table",
+                "params": json.dumps(params),
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        return resp.json()["id"]
+
+    c_kpi = create_chart(
+        "KPI Summary (Revenue, COGS, Gross Profit, Margin %)",
+        "table",
+        {
+            "query_mode": "aggregate",
+            "groupby": [],
+            "metrics": [
+                {"expressionType": "SQL", "sqlExpression": "SUM(revenue)", "label": "Total Revenue"},
+                {"expressionType": "SQL", "sqlExpression": "SUM(cogs)", "label": "Total COGS"},
+                {"expressionType": "SQL", "sqlExpression": "SUM(gross_profit)", "label": "Gross Profit"},
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "ROUND(SUM(gross_profit) / NULLIF(SUM(revenue), 0) * 100, 2)",
+                    "label": "Gross Margin (%)",
+                },
+                {"expressionType": "SQL", "sqlExpression": "SUM(qty)", "label": "Total Qty"},
+            ],
+            "row_limit": 10,
+        },
+    )
+
+    c_outlet = create_chart(
+        "Performa Outlet (Revenue & Gross Profit)",
+        "echarts_timeseries_bar",
+        {
+            "x_axis": "outlet_name",
+            "metrics": [
+                {"expressionType": "SQL", "sqlExpression": "SUM(revenue)", "label": "Revenue"},
+                {"expressionType": "SQL", "sqlExpression": "SUM(gross_profit)", "label": "Gross Profit"},
+            ],
+            "orderby": [[{"expressionType": "SQL", "sqlExpression": "SUM(revenue)"}, False]],
+            "row_limit": 20,
+        },
+    )
+
+    c_menu = create_chart(
+        "Performa Menu (Top 10 Revenue)",
+        "echarts_timeseries_bar",
+        {
+            "x_axis": "menu_name",
+            "metrics": [
+                {"expressionType": "SQL", "sqlExpression": "SUM(revenue)", "label": "Revenue"},
+                {"expressionType": "SQL", "sqlExpression": "SUM(gross_profit)", "label": "Gross Profit"},
+            ],
+            "orderby": [[{"expressionType": "SQL", "sqlExpression": "SUM(revenue)"}, False]],
+            "row_limit": 10,
+        },
+    )
+
+    c_trend = create_chart(
+        "Tren Penjualan Harian (Revenue & Gross Profit)",
+        "echarts_timeseries_line",
+        {
+            "x_axis": "transaction_date",
+            "time_grain_sqla": "P1D",
+            "metrics": [
+                {"expressionType": "SQL", "sqlExpression": "SUM(revenue)", "label": "Revenue"},
+                {"expressionType": "SQL", "sqlExpression": "SUM(gross_profit)", "label": "Gross Profit"},
+            ],
+            "row_limit": 1000,
+        },
+    )
+
+    # 5. Create or update Dashboard
+    dashboards = session.get(f"{base_url}/api/v1/dashboard/", timeout=15).json()["result"]
+    dash = next((d for d in dashboards if d["dashboard_title"] == "SSB Sales Analytics"), None)
+    position = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
+        "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": ["ROW-1", "ROW-2", "ROW-3"]},
+        "ROW-1": {"type": "ROW", "id": "ROW-1", "children": ["CHART-KPI"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
+        "ROW-2": {"type": "ROW", "id": "ROW-2", "children": ["CHART-OUTLET", "CHART-MENU"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
+        "ROW-3": {"type": "ROW", "id": "ROW-3", "children": ["CHART-TREND"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
+        "CHART-KPI": {"type": "CHART", "id": "CHART-KPI", "meta": {"chartId": c_kpi, "width": 12, "height": 25}},
+        "CHART-OUTLET": {"type": "CHART", "id": "CHART-OUTLET", "meta": {"chartId": c_outlet, "width": 6, "height": 50}},
+        "CHART-MENU": {"type": "CHART", "id": "CHART-MENU", "meta": {"chartId": c_menu, "width": 6, "height": 50}},
+        "CHART-TREND": {"type": "CHART", "id": "CHART-TREND", "meta": {"chartId": c_trend, "width": 12, "height": 50}},
+    }
+
+    if not dash:
+        dash_resp = session.post(
+            f"{base_url}/api/v1/dashboard/",
+            json={
+                "dashboard_title": "SSB Sales Analytics",
+                "published": True,
+                "position_json": json.dumps(position),
+            },
+            timeout=15,
+        )
+        dash_resp.raise_for_status()
+        dash_id = dash_resp.json()["id"]
+    else:
+        dash_id = dash["id"]
+
+    print(f"Dashboard ready: {base_url}/superset/dashboard/{dash_id}/ (charts: {c_kpi}, {c_outlet}, {c_menu}, {c_trend})")
+
+
+if __name__ == "__main__":
+    main()

@@ -87,6 +87,7 @@ services:
       - ../pipeline/dbt:/workspace
       - ../pipeline:/pipeline
       - ../sql:/sql:ro
+      - ../validation:/validation:ro
       - ../..:/project_root:ro
       - pgdata:/var/lib/postgresql
     mem_limit: 1000m

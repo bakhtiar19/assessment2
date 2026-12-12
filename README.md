@@ -1,59 +1,111 @@
 # SSB Technical Assessment 2 — End-to-End Data Engineering Pipeline
 
-Proyek ini dibangun bertahap (*step-by-step*) mengikuti arsitektur wajib:
+Solusi pipeline data *end-to-end* dari CSV initial load hingga dashboard analitik:
 **CSV Initial Load → PostgreSQL (`oltp`) → CDC `pg_duckpipe` → DuckLake Bronze → dbt (Silver Star Schema & Gold OBT) → ClickHouse → Apache Superset**.
 
-## Status Progres Saat Ini
-- [x] **Fase 1**: Setup Docker (`pgducklake/pgduckpipe:18-main`), DDL schema `staging` & `oltp`, serta initial load idempotent 6 file CSV.
-- [x] **Fase 2**: CDC real-time `pg_duckpipe` dari `oltp.*` ke DuckLake `bronze.*` (teruji `INSERT`, `UPDATE`, `DELETE`).
-- [x] **Fase 3**: Transformasi **dbt-duckdb** (`DuckDB 1.5.1` + `ducklake`) dari `bronze.*` ke **Silver Star Schema** (`dim_date`, `dim_outlet`, `dim_menu`, `fct_sales`) dan **Gold OBT** (`obt_sales_analytics`), lolos 21/21 data test.
-- [x] **Fase 4**: ClickHouse serving layer (`ssb_serving.obt_sales_analytics`) & Apache Superset container (`clickhouse-connect` terpasang, koneksi otomatis terdaftar).
-- [ ] **Fase 5**: End-to-end reconciliation, dashboard final, & dokumentasi arsitektur.
+## Status Deliverables
+- [x] **Fase 1 (Task 1)**: PostgreSQL (`pgducklake/pgduckpipe:18-main`), DDL schema `staging` & `oltp`, idempotent initial load 6 CSV.
+- [x] **Fase 2 (Task 2)**: Real-time CDC `pg_duckpipe` (`oltp.*` → DuckLake `bronze.*`) mendukung `INSERT`, `UPDATE`, dan `DELETE` dengan tracking `applied_lsn`.
+- [x] **Fase 3 (Task 3 & 4)**: `dbt-duckdb` (`DuckDB 1.5.1`) membangun Silver Star Schema (`dim_date`, `dim_outlet`, `dim_menu`, `fct_sales`) & Gold OBT (`obt_sales_analytics`), lulus 21/21 data test.
+- [x] **Fase 4 (Task 5 & 6)**: ClickHouse serving (`ssb_serving.obt_sales_analytics`, engine `MergeTree`, atomic swap) & Apache Superset (`ClickHouse SSB Serving` + dashboard script).
+- [x] **Fase 5 (Task 7 & 8)**: Script & query rekonsiliasi end-to-end, diagram arsitektur, dokumentasi data model, asumsi/keterbatasan, dan script demo live.
 
 ---
 
-## Cara Melanjutkan di Perangkat Lain
+## Struktur Repository
+```text
+submission/
+├── README.md
+├── .env.example
+├── architecture/
+│   └── architecture_diagram.md
+├── docker/
+│   ├── docker-compose.yml
+│   ├── Dockerfile.dbt
+│   └── Dockerfile.superset
+├── documentation/
+│   ├── assumptions_and_limitations.md
+│   └── data_model_and_lineage.md
+├── pipeline/
+│   ├── sync_gold_to_clickhouse.py
+│   └── dbt/
+├── scripts/
+│   ├── run_fase1_to_3.ps1
+│   ├── setup_superset_dashboard.py
+│   └── demo_live_cdc.ps1
+├── sql/
+│   ├── postgresql/
+│   ├── ducklake/
+│   └── clickhouse/
+└── validation/
+    └── reconcile_end_to_end.py
+```
 
-### Cara Cepat (1 Perintah Otomatis untuk Fase 1–3)
-1. Install & nyalakan **Docker Desktop**.
-2. Letakkan 6 file CSV dataset asli di **folder induk** di luar `submission/` (misal `SSB/*.csv` sementara repo ini di `SSB/submission/`).
-3. Jalankan script otomatis dari dalam folder `submission/`:
+---
+
+## Prasyarat & Setup Environment
+1. **Docker Desktop** (Windows WSL2 backend; untuk RAM 8 GB disarankan atur `%USERPROFILE%\.wslconfig` `memory=4500MB`).
+2. Letakkan 6 file CSV dataset asli di **folder induk** di luar `submission/` (misal `SSB/*.csv` sementara repo ini berada di `SSB/submission/`).
+3. Salin `.env.example` menjadi `.env`:
    ```powershell
-   .\scripts\run_fase1_to_3.ps1
+   Copy-Item .env.example .env
    ```
-   Script ini otomatis membuat `.env` dari `.env.example`, menyalakan `ssb_postgres`, menjalankan DDL + initial load, mengaktifkan CDC `pg_duckpipe`, membangun image `dbt`, dan menjalankan `dbt run` + `dbt test`.
 
-### Cara Manual (Langkah demi Langkah)
+---
 
-### 1. Prasyarat
-- Docker Desktop (dengan WSL2 backend pada Windows).
-- Letakkan 6 file CSV dataset asli di **folder induk** di luar `submission/` (misal `SSB/*.csv` sementara repo ini berada di `SSB/submission/`), karena `docker-compose.yml` me-mount `../..:/data_csv:ro`.
+## Urutan Menjalankan Pipeline (End-to-End)
 
-### 2. Siapkan `.env`
-Salin template `.env.example` menjadi `.env` (file `.env` di-ignore oleh Git):
+### 1. Fase 1–3 (Otomatis 1 Perintah)
 ```powershell
-Copy-Item .env.example .env
+.\scripts\run_fase1_to_3.ps1
 ```
-Lalu sesuaikan nilai password di `.env` bila perlu.
+*(Menyalakan PostgreSQL, load 6 CSV ke `staging` & `oltp`, mengaktifkan CDC `pg_duckpipe` ke `bronze.*`, build image `dbt`, lalu menjalankan `dbt run` dan `dbt test`).*
 
-### 3. Nyalakan PostgreSQL (`pg_duckpipe`) & Initial Load (Fase 1)
+### 2. Fase 4 — Nyalakan ClickHouse & Sinkronkan Gold
 ```powershell
-docker compose -f docker/docker-compose.yml --env-file .env up -d --wait
-
-Get-Content sql/postgresql/01_schema_ddl.sql -Raw | docker exec -i ssb_postgres psql -U ssb_user -d ssb_db -v ON_ERROR_STOP=1
-Get-Content sql/postgresql/02_initial_load.sql -Raw | docker exec -i ssb_postgres psql -U ssb_user -d ssb_db -v ON_ERROR_STOP=1
-Get-Content sql/postgresql/03_validate_initial_load.sql -Raw | docker exec -i ssb_postgres psql -U ssb_user -d ssb_db -v ON_ERROR_STOP=1
+docker compose -f docker/docker-compose.yml --env-file .env up -d --wait clickhouse
+docker compose -f docker/docker-compose.yml --env-file .env --profile tools run --rm --entrypoint python dbt /pipeline/sync_gold_to_clickhouse.py
 ```
 
-### 4. Aktifkan CDC `pg_duckpipe` ke DuckLake Bronze (Fase 2)
+### 3. Fase 4 — Nyalakan & Inisialisasi Apache Superset
 ```powershell
-Get-Content sql/postgresql/04_setup_cdc_duckpipe.sql -Raw | docker exec -i ssb_postgres psql -U ssb_user -d ssb_db -v ON_ERROR_STOP=1
-docker exec ssb_postgres psql -U ssb_user -d ssb_db -c "SELECT source_table, target_table, state, rows_synced FROM duckpipe.status() ORDER BY source_table;"
+docker compose -f docker/docker-compose.yml --env-file .env up -d --build --wait superset
+```
+Inisialisasi user admin, metadata DB, dan koneksi ClickHouse (gunakan nilai dari `.env`):
+```powershell
+docker exec ssb_superset superset db upgrade
+docker exec ssb_superset superset fab create-admin --username admin --firstname Admin --lastname SSB --email admin@ssb.local --password <SUPERSET_ADMIN_PASSWORD>
+docker exec ssb_superset superset init
+docker exec ssb_superset superset set_database_uri -d "ClickHouse SSB Serving" -u "clickhousedb+connect://default:<CLICKHOUSE_PASSWORD>@clickhouse:8123/ssb_serving"
+```
+Lalu buat dataset, 4 chart wajib, dan dashboard `SSB Sales Analytics` secara otomatis:
+```powershell
+python .\scripts\setup_superset_dashboard.py
+```
+Akses Superset di **http://localhost:8088**.
+
+---
+
+## Validasi & Rekonsiliasi End-to-End (Task 7)
+Jalankan script rekonsiliasi lintas seluruh layer (CSV → PostgreSQL → DuckLake Bronze/Silver/Gold → ClickHouse):
+```powershell
+docker compose -f docker/docker-compose.yml --env-file .env --profile tools run --rm --entrypoint python dbt /validation/reconcile_end_to_end.py
+```
+Query verifikasi SQL tambahan tersedia di:
+- [sql/postgresql/03_validate_initial_load.sql](sql/postgresql/03_validate_initial_load.sql)
+- [sql/ducklake/01_verify_layers.sql](sql/ducklake/01_verify_layers.sql)
+- [sql/clickhouse/02_verify_serving.sql](sql/clickhouse/02_verify_serving.sql)
+
+---
+
+## Demo Live Technical Defense (`INSERT` & `UPDATE`)
+```powershell
+.\scripts\demo_live_cdc.ps1
 ```
 
-### 5. Build & Jalankan dbt untuk Silver & Gold (Fase 3)
-```powershell
-docker compose -f docker/docker-compose.yml --env-file .env --profile tools build dbt
-docker compose -f docker/docker-compose.yml --env-file .env --profile tools run --rm dbt run --profiles-dir .
-docker compose -f docker/docker-compose.yml --env-file .env --profile tools run --rm dbt test --profiles-dir .
-```
+---
+
+## Troubleshooting Dasar
+- **PostgreSQL 18 restart loop**: pastikan volume di `docker-compose.yml` di-mount ke `/var/lib/postgresql` (bukan `/var/lib/postgresql/data`).
+- **`pg_duckpipe` worker `FATAL: role "postgres" does not exist`**: sudah ditangani otomatis oleh `04_setup_cdc_duckpipe.sql` yang membuat role `postgres` jika belum ada.
+- **DuckDB / DuckLake catalog version mismatch**: `Dockerfile.dbt` mengunci `duckdb==1.5.1` agar cocok dengan katalog DuckLake `0.4` milik `pg_ducklake`.
