@@ -16,6 +16,7 @@ docker/volumes/
 pipeline/dbt/target/
 pipeline/dbt/dbt_packages/
 pipeline/dbt/logs/
+**/.user.yml
 __pycache__/
 *.pyc
 .venv/

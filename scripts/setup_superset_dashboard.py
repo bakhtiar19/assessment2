@@ -1,6 +1,8 @@
 """Provision ClickHouse dataset, 4 required charts, and dashboard in Apache Superset via REST API."""
 import json
 import os
+import sqlite3
+import uuid
 import requests
 
 
@@ -52,21 +54,22 @@ def main() -> None:
     existing_charts = {c["slice_name"]: c["id"] for c in existing_charts_resp.json().get("result", [])}
 
     def create_chart(slice_name: str, viz_type: str, params: dict) -> int:
-        if slice_name in existing_charts:
-            return existing_charts[slice_name]
         params["datasource"] = f"{ds_id}__table"
         params["viz_type"] = viz_type
-        resp = session.post(
-            f"{base_url}/api/v1/chart/",
-            json={
-                "slice_name": slice_name,
-                "viz_type": viz_type,
-                "datasource_id": ds_id,
-                "datasource_type": "table",
-                "params": json.dumps(params),
-            },
-            timeout=15,
-        )
+        payload = {
+            "slice_name": slice_name,
+            "viz_type": viz_type,
+            "datasource_id": ds_id,
+            "datasource_type": "table",
+            "params": json.dumps(params),
+        }
+        if slice_name in existing_charts:
+            cid = existing_charts[slice_name]
+            resp = session.put(f"{base_url}/api/v1/chart/{cid}", json=payload, timeout=15)
+            if not resp.ok:
+                raise RuntimeError(f"Chart update '{slice_name}' failed ({resp.status_code}): {resp.text}")
+            return cid
+        resp = session.post(f"{base_url}/api/v1/chart/", json=payload, timeout=15)
         if not resp.ok:
             raise RuntimeError(f"Chart '{slice_name}' failed ({resp.status_code}): {resp.text}")
         return resp.json()["id"]
@@ -83,7 +86,7 @@ def main() -> None:
                 {"expressionType": "SQL", "sqlExpression": "SUM(gross_profit)", "label": "Gross Profit"},
                 {
                     "expressionType": "SQL",
-                    "sqlExpression": "ROUND(SUM(gross_profit) / NULLIF(SUM(revenue), 0) * 100, 2)",
+                    "sqlExpression": "ROUND(toFloat64(SUM(gross_profit)) / NULLIF(toFloat64(SUM(revenue)), 0) * 100, 2)",
                     "label": "Gross Margin (%)",
                 },
                 {"expressionType": "SQL", "sqlExpression": "SUM(qty)", "label": "Total Qty"},
@@ -134,9 +137,30 @@ def main() -> None:
         },
     )
 
-    # 5. Create or update Dashboard
+    # 5. Create or reuse Dashboard, link charts FIRST, then apply clean 3-row position_json with chart UUIDs
     dashboards = session.get(f"{base_url}/api/v1/dashboard/", timeout=15).json()["result"]
     dash = next((d for d in dashboards if d["dashboard_title"] == "SSB Sales Analytics"), None)
+    if not dash:
+        dash_resp = session.post(
+            f"{base_url}/api/v1/dashboard/",
+            json={"dashboard_title": "SSB Sales Analytics", "published": True},
+            timeout=15,
+        )
+        dash_resp.raise_for_status()
+        dash_id = dash_resp.json()["id"]
+    else:
+        dash_id = dash["id"]
+
+    for cid in (c_kpi, c_outlet, c_menu, c_trend):
+        session.put(f"{base_url}/api/v1/chart/{cid}", json={"dashboards": [dash_id]}, timeout=15).raise_for_status()
+
+    con = sqlite3.connect("/app/superset_home/superset.db")
+    chart_uuids = {
+        row[0]: (str(uuid.UUID(bytes=row[1])) if isinstance(row[1], bytes) else str(uuid.UUID(str(row[1]))))
+        for row in con.execute("SELECT id, uuid FROM slices").fetchall()
+    }
+    con.close()
+
     position = {
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
@@ -144,34 +168,41 @@ def main() -> None:
         "ROW-1": {"type": "ROW", "id": "ROW-1", "children": ["CHART-KPI"], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
         "ROW-2": {"type": "ROW", "id": "ROW-2", "children": ["CHART-OUTLET", "CHART-MENU"], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
         "ROW-3": {"type": "ROW", "id": "ROW-3", "children": ["CHART-TREND"], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}},
-        "CHART-KPI": {"type": "CHART", "id": "CHART-KPI", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-1"], "meta": {"chartId": c_kpi, "sliceName": "KPI Summary (Revenue, COGS, Gross Profit, Margin %)", "width": 12, "height": 25}},
-        "CHART-OUTLET": {"type": "CHART", "id": "CHART-OUTLET", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-2"], "meta": {"chartId": c_outlet, "sliceName": "Performa Outlet (Revenue & Gross Profit)", "width": 6, "height": 50}},
-        "CHART-MENU": {"type": "CHART", "id": "CHART-MENU", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-2"], "meta": {"chartId": c_menu, "sliceName": "Performa Menu (Top 10 Revenue)", "width": 6, "height": 50}},
-        "CHART-TREND": {"type": "CHART", "id": "CHART-TREND", "children": [], "parents": ["ROOT_ID", "GRID_ID", "ROW-3"], "meta": {"chartId": c_trend, "sliceName": "Tren Penjualan Harian (Revenue & Gross Profit)", "width": 12, "height": 50}},
+        "CHART-KPI": {
+            "type": "CHART",
+            "id": "CHART-KPI",
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID", "ROW-1"],
+            "meta": {"chartId": c_kpi, "uuid": chart_uuids[c_kpi], "sliceName": "KPI Summary (Revenue, COGS, Gross Profit, Margin %)", "width": 12, "height": 25},
+        },
+        "CHART-OUTLET": {
+            "type": "CHART",
+            "id": "CHART-OUTLET",
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID", "ROW-2"],
+            "meta": {"chartId": c_outlet, "uuid": chart_uuids[c_outlet], "sliceName": "Performa Outlet (Revenue & Gross Profit)", "width": 6, "height": 50},
+        },
+        "CHART-MENU": {
+            "type": "CHART",
+            "id": "CHART-MENU",
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID", "ROW-2"],
+            "meta": {"chartId": c_menu, "uuid": chart_uuids[c_menu], "sliceName": "Performa Menu (Top 10 Revenue)", "width": 6, "height": 50},
+        },
+        "CHART-TREND": {
+            "type": "CHART",
+            "id": "CHART-TREND",
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID", "ROW-3"],
+            "meta": {"chartId": c_trend, "uuid": chart_uuids[c_trend], "sliceName": "Tren Penjualan Harian (Revenue & Gross Profit)", "width": 12, "height": 50},
+        },
     }
 
-    if not dash:
-        dash_resp = session.post(
-            f"{base_url}/api/v1/dashboard/",
-            json={
-                "dashboard_title": "SSB Sales Analytics",
-                "published": True,
-                "position_json": json.dumps(position),
-            },
-            timeout=15,
-        )
-        dash_resp.raise_for_status()
-        dash_id = dash_resp.json()["id"]
-    else:
-        dash_id = dash["id"]
-        session.put(
-            f"{base_url}/api/v1/dashboard/{dash_id}",
-            json={"position_json": json.dumps(position), "published": True},
-            timeout=15,
-        ).raise_for_status()
-
-    for cid in (c_kpi, c_outlet, c_menu, c_trend):
-        session.put(f"{base_url}/api/v1/chart/{cid}", json={"dashboards": [dash_id]}, timeout=15).raise_for_status()
+    session.put(
+        f"{base_url}/api/v1/dashboard/{dash_id}",
+        json={"position_json": json.dumps(position), "published": True},
+        timeout=15,
+    ).raise_for_status()
 
     print(f"Dashboard ready: {base_url}/superset/dashboard/{dash_id}/ (charts: {c_kpi}, {c_outlet}, {c_menu}, {c_trend})")
 

@@ -7,7 +7,7 @@ SELECT
     sum(revenue) AS total_revenue,
     sum(cogs) AS total_cogs,
     sum(gross_profit) AS total_gross_profit,
-    round(sum(gross_profit) / nullIf(sum(revenue), 0) * 100, 2) AS gross_margin_pct
+    round(toFloat64(sum(gross_profit)) / nullIf(toFloat64(sum(revenue)), 0) * 100, 2) AS gross_margin_pct
 FROM ssb_serving.obt_sales_analytics;
 
 -- 2. Outlet Performance
@@ -18,7 +18,7 @@ SELECT
     sum(qty) AS total_qty,
     sum(revenue) AS total_revenue,
     sum(gross_profit) AS total_gross_profit,
-    round(sum(gross_profit) / nullIf(sum(revenue), 0) * 100, 2) AS gross_margin_pct
+    round(toFloat64(sum(gross_profit)) / nullIf(toFloat64(sum(revenue)), 0) * 100, 2) AS gross_margin_pct
 FROM ssb_serving.obt_sales_analytics
 GROUP BY outlet_name, outlet_city
 ORDER BY total_revenue DESC;
